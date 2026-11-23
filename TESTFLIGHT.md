@@ -2,19 +2,13 @@
 
 The project is ready to upload: bundle ID `com.jportal.ios`, version 1.0.0 (build 1), iPhone only, with the app icon, the privacy manifest and the export-compliance answer all included. Everything left needs your Apple account, so you do these steps yourself.
 
-## 1. Join the Apple Developer Program (one time)
+## 1. Join the Apple Developer Program (one time): done
 
-Right now your Xcode team is a free **Personal Team**, and TestFlight needs the paid membership.
+Approved on 2026-11-23 (Individual).
 
-- Enrol at <https://developer.apple.com/programs/enroll/>, or in the **Apple Developer** app on your iPhone. Choose **Individual**.
-- It costs US$99 a year, or whatever price it shows you in your currency.
-- Apple usually approves within 48 hours and may ask you to verify your ID.
+## 2. Check the team: nothing to change
 
-## 2. Point the project at your new team
-
-Once you're approved, open Xcode → **Settings → Accounts**. A second team with your name, marked "Individual", appears under your Apple ID.
-
-Then open the project, select the **JPortal** target, go to **Signing & Capabilities**, and pick that team. Do the same for the **JPortalTests** target. (Or send me the new Team ID, shown at developer.apple.com → Account → Membership details, and I'll set it.)
+The paid membership kept the same team ID, `4KP8GA9Q9D`, which the project already uses. Xcode now lists it as a paid "Individual" team, not a Personal Team. If **Signing & Capabilities** for the **JPortal** target shows no red errors, you're set.
 
 ## 3. Create the app in App Store Connect
 

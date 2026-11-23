@@ -71,6 +71,17 @@ enum PortalWeb {
         return c
     }
 
+    /// wipes what the sign-in web views kept: google's session cookies (else
+    /// google's chooser keeps offering that account to whoever signs in next)
+    /// and the portal page's storage. web views here exist only for sign-in, so
+    /// nothing else lives in this store. silent re-auth needs that google session,
+    /// so this is only for when nobody is signed in to jportal.
+    @MainActor
+    static func forgetSignIns(in store: WKWebsiteDataStore? = nil) async {
+        let store = store ?? .default()
+        await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+    }
+
     /// the shared sign-in page with its query baked in, so it doesn't matter how the base url's query is surfaced
     static func signinHTML(clientId: String, dark: Bool, width: Int) -> String? {
         guard let url = Bundle.main.url(forResource: "signin", withExtension: "html"),

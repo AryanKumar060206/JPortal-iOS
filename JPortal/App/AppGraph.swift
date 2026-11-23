@@ -42,5 +42,6 @@ final class AppGraph {
         repo.wipe()
         prefs.clearAccountBits()
         timetable.repaint()
+        Task { await PortalWeb.forgetSignIns() }
     }
 }

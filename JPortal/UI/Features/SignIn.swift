@@ -37,6 +37,9 @@ private func handle(_ signal: WebSignal, graph: AppGraph, busy: @escaping (Bool)
 /// google's own button, rendered by google inside a small transparent web view
 /// so it sits in our layout like any other control
 struct GoogleButton: View {
+    /// forget any google account an earlier sign-in left behind before showing the
+    /// button. for the signed-out screen, not the sheet: there it's still their account.
+    var fresh = false
     @Environment(AppGraph.self) private var graph
     @Environment(\.palette) private var p
     @State private var config: PortalConfig?
@@ -80,6 +83,7 @@ struct GoogleButton: View {
         }
         .animation(.easeInOut, value: error)
         .task(id: attempt) {
+            if fresh { await PortalWeb.forgetSignIns() }
             config = await graph.sessions.loadConfig()
             loaded = true
         }
@@ -178,7 +182,7 @@ struct SignInScreen: View {
                 Text("JPortal").font(.system(size: 40, weight: .bold, design: .rounded)).padding(.top, 20)
                 Text("Your attendance, marks and grades, without the portal.")
                     .font(.body).foregroundStyle(p.onSurfaceVariant).multilineTextAlignment(.center).padding(.top, 8)
-                GoogleButton().padding(.top, 48)
+                GoogleButton(fresh: true).padding(.top, 48)
                 Text("Use your JIIT Google account.")
                     .font(.footnote).foregroundStyle(p.onSurfaceVariant).multilineTextAlignment(.center).padding(.top, 8)
                 OtherWays().padding(.top, 24)

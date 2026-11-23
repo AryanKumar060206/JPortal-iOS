@@ -1,4 +1,5 @@
 import XCTest
+import WebKit
 @testable import JPortal
 
 /// an unsigned jwt with these claims, enough for code that only reads them
@@ -83,5 +84,28 @@ final class SilentAuthTests: XCTestCase {
                                           Session(token: "b", username: "", instituteId: "JIIT", memberId: "M1", enrollmentNo: "9921")))
         // nothing to compare is never a match
         XCTAssertFalse(Session.sameStudent(Session(token: "a", username: "", instituteId: "JIIT"), Session(token: "b", username: "", instituteId: "JIIT")))
+    }
+
+    /// signing out must leave no google account for the next person. runs on its
+    /// own store, so it can't sign the simulator's real app out of google
+    @MainActor
+    func testForgettingSignInsDropsGoogleCookies() async throws {
+        let id = UUID()
+        let store = WKWebsiteDataStore(forIdentifier: id)
+        let cookie = try XCTUnwrap(HTTPCookie(properties: [
+            .domain: ".google.com", .path: "/", .name: "SID", .value: "signed-in", .secure: true,
+            .expires: Date().addingTimeInterval(86_400),
+        ]))
+        await store.httpCookieStore.setCookie(cookie)
+        let before = await store.httpCookieStore.allCookies()
+        XCTAssertTrue(before.contains { $0.name == "SID" })
+
+        await PortalWeb.forgetSignIns(in: store)
+
+        let after = await store.httpCookieStore.allCookies()
+        XCTAssertTrue(after.isEmpty, "left behind: \(after.map(\.name))")
+        let records = await store.dataRecords(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes())
+        XCTAssertTrue(records.isEmpty)
+        try? await WKWebsiteDataStore.remove(forIdentifier: id)
     }
 }
