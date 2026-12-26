@@ -12,29 +12,40 @@ struct AcademicsScreen: View {
     @State private var marksPick: String?
     @State private var examsPick: String?
 
+    @State private var pager = Pager()
+
     var body: some View {
         let repo = graph.repo!
         // marks and exams start on whatever semester the rest of the app is on
         let start = graph.semesterSelection.selected?.code
-        Screen("Academics", refresh: { await refresh(force: true) }) {
-            Picker("View", selection: $view) {
-                ForEach(AcademicsView.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+        // Keep all four pages mounted so each retains its own scroll position.
+        ScrollView(.horizontal) {
+            HStack(spacing: 0) {
+                ForEach(AcademicsView.allCases, id: \.self) { v in
+                    page(v, start: start)
+                        .containerRelativeFrame(.horizontal)
+                        .accessibilityHidden(v != view)
+                }
             }
-            .pickerStyle(.segmented)
-            .gutter()
-            .padding(.bottom, 8)
-            .sensoryFeedback(.selection, trigger: view)
-        } content: {
-            switch view {
-            case .overview:
-                OverviewContent(projections: $projections)
-            case .marks:
-                MarksContent(picked: Binding(get: { marksPick ?? start }, set: { marksPick = $0 }))
-            case .exams:
-                ExamsContent(picked: Binding(get: { examsPick ?? start }, set: { examsPick = $0 }))
-            case .calculator:
-                CalculatorContent()
-            }
+            .scrollTargetLayout()
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .scrollView) } action: { pager.row = $0; settle() }
+        }
+        .scrollTargetBehavior(.paging)
+        .scrollIndicators(.hidden)
+        // a swipe moves the picker, a tap on the picker scrolls the pages
+        .scrollPosition(id: Binding(get: { view }, set: { if let v = $0 { view = v } }))
+        // one header over every page, so the title and the picker never move sideways with them.
+        // it keeps its full height as an inset, and the page scrolls up into the room it gives up
+        .safeAreaInset(edge: .top, spacing: 0) { Header(pager: pager, view: $view) }
+        .background(p.surface.ignoresSafeArea())
+        // the large title is the header's own, the bar only shows the small one once that has scrolled away
+        .navigationTitle("Academics")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .principal) { SmallTitle(pager: pager) } }
+        .sensoryFeedback(.selection, trigger: view)
+        .onChange(of: view) {
+            // Reconcile the picker if a tap animation was interrupted.
+            settle(after: .milliseconds(800))
         }
         .task {
             await graph.refreshAcademics(force: false)
@@ -43,8 +54,87 @@ struct AcademicsScreen: View {
         }
     }
 
-    private func refresh(force: Bool) async {
-        switch view {
+    /// a touch that lands while a tapped jump is still moving stops the pages short, and scrollPosition
+    /// never says where they stopped, so the picker would point at one page with another on screen.
+    /// once the pages sit still on a page, the picker follows them
+    private func settle(after delay: Duration = .milliseconds(150)) {
+        pager.wait?.cancel()
+        pager.wait = Task {
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            let all = AcademicsView.allCases
+            let width = pager.width
+            guard width > 0 else { return }
+            let x = -pager.row.minX
+            let i = Int((x / width).rounded())
+            guard abs(x - CGFloat(i) * width) < 1, all.indices.contains(i), all[i] != view else { return }
+            view = all[i]
+        }
+    }
+
+    @Observable final class Pager {
+        /// the row of pages, in the pager's own space
+        var row: CGRect = .zero
+        /// how far each page is scrolled from its top
+        var offsets: [AcademicsView: CGFloat] = [:]
+        /// how far the header slides up before the large title is gone
+        var titleHeight: CGFloat = 52
+        @ObservationIgnored var wait: Task<Void, Never>?
+
+        var width: CGFloat { row.width / CGFloat(AcademicsView.allCases.count) }
+
+        func scrolled(_ page: AcademicsView, _ y: CGFloat) {
+            // only the part that moves the header or its fade matters, so a long scroll down the page doesn't redraw it
+            let y = min(max(y, 0), titleHeight + Self.fade)
+            if offsets[page] != y { offsets[page] = y }
+        }
+
+        /// how far the header has slid up. it follows the page in view, and mid swipe it's part way
+        /// between the two pages on screen, so it moves with the finger instead of jumping
+        var lift: CGFloat { mix { min($0, self.titleHeight) } }
+
+        /// the fade under the header, there once the page is scrolling under it, 0 to 1
+        var shade: CGFloat { mix { min(max($0 - self.titleHeight, 0), Self.fade) / Self.fade } }
+
+        static let fade: CGFloat = 12
+
+        /// a per page value, blended between the two pages on screen by how far the swipe has got
+        private func mix(_ value: (CGFloat) -> CGFloat) -> CGFloat {
+            let all = AcademicsView.allCases
+            func of(_ i: Int) -> CGFloat { value(offsets[all[i]] ?? 0) }
+            guard width > 0 else { return of(0) }
+            let at = min(max(-row.minX / width, 0), CGFloat(all.count - 1))
+            let i = Int(at.rounded(.down))
+            let j = min(i + 1, all.count - 1)
+            return of(i) + (of(j) - of(i)) * (at - CGFloat(i))
+        }
+    }
+
+    private func page(_ page: AcademicsView, start: String?) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                switch page {
+                case .overview:
+                    OverviewContent(projections: $projections)
+                case .marks:
+                    MarksContent(picked: Binding(get: { marksPick ?? start }, set: { marksPick = $0 }))
+                case .exams:
+                    ExamsContent(picked: Binding(get: { examsPick ?? start }, set: { examsPick = $0 }))
+                case .calculator:
+                    CalculatorContent()
+                }
+            }
+            .padding(.bottom, 24)
+            .background {
+                ScrollTracker(showing: page == view) { [pager] y in pager.scrolled(page, y) }
+            }
+        }
+        .background(p.surface.ignoresSafeArea())
+        .refreshable { await refresh(page, force: true) }
+    }
+
+    private func refresh(_ page: AcademicsView, force: Bool) async {
+        switch page {
         case .overview:
             async let a: Void = graph.refreshAcademics(force: force)
             async let b: Void = graph.repo.credits.refresh(force: force).value
@@ -53,6 +143,121 @@ struct AcademicsScreen: View {
         case .marks: await MarksContent.refresh(graph, code: marksPick ?? graph.semesterSelection.selected?.code, force: force)
         case .exams: await ExamsContent.refresh(graph, code: examsPick ?? graph.semesterSelection.selected?.code, force: force)
         case .calculator: await graph.refreshAcademics(force: force)
+        }
+    }
+}
+
+/// the large title and the page picker, drawn once above all the pages. it slides up as the page in
+/// view scrolls, the title tucking under the bar like a system large title, until the picker sits
+/// right under the bar
+private struct Header: View {
+    typealias Pager = AcademicsScreen.Pager
+    let pager: Pager
+    @Binding var view: AcademicsView
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Academics")
+                .font(.largeTitle.bold())
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
+                .frame(maxWidth: .infinity, minHeight: 52, alignment: .bottomLeading)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pager.titleHeight = $0 }
+                .accessibilityAddTraits(.isHeader)
+            Picker("View", selection: $view.animation(.snappy)) {
+                ForEach(AcademicsView.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .gutter()
+            .padding(.top, 4)
+            .padding(.bottom, 8)
+        }
+        .background(p.surface)
+        .offset(y: -pager.lift)
+        // the title is cut off at the bar instead of sliding behind the small one
+        .clipped()
+        // a page scrolling under the header fades out instead of being cut off, like it does under the bar
+        .overlay(alignment: .bottom) {
+            LinearGradient(colors: [p.surface, p.surface.opacity(0)], startPoint: .top, endPoint: .bottom)
+                .frame(height: Pager.fade)
+                .offset(y: Pager.fade - pager.lift)
+                .opacity(pager.shade)
+                .allowsHitTesting(false)
+        }
+        // and the bar above is covered, so a page scrolled up past the header doesn't show through it
+        .background(alignment: .top) {
+            p.surface.frame(height: 400).offset(y: -400).allowsHitTesting(false)
+        }
+    }
+}
+
+/// the bar's small title, there once the header's large one has scrolled out of sight
+private struct SmallTitle: View {
+    let pager: AcademicsScreen.Pager
+
+    var body: some View {
+        let shown = pager.lift >= pager.titleHeight - 1
+        Text("Academics")
+            .font(.headline)
+            .opacity(shown ? 1 : 0)
+            .animation(.easeOut(duration: 0.15), value: shown)
+            .accessibilityHidden(!shown)
+    }
+}
+
+/// watches a pager page's scroll view from inside it. it reports how far the page is scrolled, so
+/// the pager's header can follow the page in view, and lets only that page take the status bar tap
+/// that scrolls back to the top. the navigation bar is left alone: it can only follow one scroll view,
+/// and handing it a new one on every swipe is what left the title half collapsed
+private struct ScrollTracker: UIViewRepresentable {
+    let showing: Bool
+    let scrolled: (CGFloat) -> Void
+
+    func makeUIView(context: Context) -> Marker {
+        let v = Marker()
+        v.isUserInteractionEnabled = false
+        return v
+    }
+
+    func updateUIView(_ v: Marker, context: Context) {
+        v.tracker = self
+        v.attach()
+    }
+
+    final class Marker: UIView {
+        var tracker: ScrollTracker?
+        private weak var scroll: UIScrollView?
+        private var watch: NSKeyValueObservation?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            attach()
+        }
+
+        func attach() {
+            guard window != nil else { return }
+            var v = superview
+            while let x = v, !(x is UIScrollView) { v = x.superview }
+            guard let s = v as? UIScrollView else { return }
+            if s !== scroll {
+                scroll = s
+                watch = s.observe(\.contentOffset) { [weak self] _, _ in self?.report() }
+            }
+            // ios ignores the status bar tap when more than one scroll view wants it, and the
+            // pager holding the pages is one too
+            s.scrollsToTop = tracker?.showing ?? false
+            var up = s.superview
+            while let x = up, !(x is UIScrollView) { up = x.superview }
+            (up as? UIScrollView)?.scrollsToTop = false
+            report()
+        }
+
+        private func report() {
+            guard let s = scroll else { return }
+            tracker?.scrolled(s.contentOffset.y + s.adjustedContentInset.top)
         }
     }
 }
@@ -196,7 +401,7 @@ private struct GpaChart: View {
     let onProject: (Int, Double) -> Void
     @Environment(\.palette) private var p
     /// the future semester being dragged up and down
-    @State private var dragging: Int?
+    @State private var dragging: (semester: Int, scale: ClosedRange<Double>)?
     /// a drag that began on a real semester, it only reads values
     @State private var scrubbing = false
     /// the semester the marker sits on while a finger is down
@@ -207,6 +412,16 @@ private struct GpaChart: View {
         let series: String
         let semester: Int
         let value: Double
+    }
+
+    /// Leave space around both lines and show at least two GPA units, even for a flat series.
+    private var gradeScale: ClosedRange<Double> {
+        let low = points.map { min($0.sgpa, $0.cgpa) }.min() ?? 8
+        let high = points.map { max($0.sgpa, $0.cgpa) }.max() ?? 8
+        let center = min(9, max(1, ((low + high) / 2).rounded()))
+        let bottom = max(0, min(center - 1, floor(low - 0.25)))
+        let top = min(10, max(center + 1, ceil(high + 0.25)))
+        return bottom...top
     }
 
     var body: some View {
@@ -230,7 +445,9 @@ private struct GpaChart: View {
         }
         let taken = Set(points.map(\.semester))
         let ghosts = future.filter { !taken.contains($0) }
-        let low = max(0, min(5, floor((points.map { min($0.sgpa, $0.cgpa) }.min() ?? 5) - 0.5)))
+        let scale = gradeScale
+        let span = scale.upperBound - scale.lowerBound
+        let tick: Double = span <= 6 ? 1 : 2
 
         return Chart {
             ForEach(marks) { m in
@@ -240,7 +457,7 @@ private struct GpaChart: View {
                     .interpolationMethod(.monotone)
                 PointMark(x: .value("Semester", m.semester), y: .value("GPA", m.value))
                     .foregroundStyle(m.series.hasPrefix("SGPA") ? p.sgpa : p.cgpa)
-                    .symbolSize(m.series.hasSuffix("what-if") && dragging == m.semester ? 140 : 50)
+                    .symbolSize(m.series.hasSuffix("what-if") && dragging?.semester == m.semester ? 140 : 50)
             }
             ForEach(ghosts, id: \.self) { s in
                 PointMark(x: .value("Semester", s), y: .value("GPA", lastReal?.cgpa ?? 8))
@@ -252,8 +469,8 @@ private struct GpaChart: View {
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
                 PointMark(x: .value("Semester", s), y: .value("GPA", pt.cgpa)).foregroundStyle(p.cgpa).symbolSize(170)
                 PointMark(x: .value("Semester", s), y: .value("GPA", pt.sgpa)).foregroundStyle(p.sgpa).symbolSize(170)
-                // the readout goes under both points when there's room, the space below 7 is nearly always empty
-                let below = min(pt.sgpa, pt.cgpa) - low > 1.6
+                // Place the readout on the side with more room.
+                let below = min(pt.sgpa, pt.cgpa) - scale.lowerBound > scale.upperBound - max(pt.sgpa, pt.cgpa)
                 PointMark(x: .value("Semester", s), y: .value("GPA", below ? min(pt.sgpa, pt.cgpa) : max(pt.sgpa, pt.cgpa)))
                     .symbolSize(0)
                     .annotation(position: below ? .bottom : .top, spacing: 12,
@@ -263,13 +480,17 @@ private struct GpaChart: View {
             }
         }
         .chartXScale(domain: 0.6...(Double(maxSem) + 0.4))
-        .chartYScale(domain: low...10)
+        .chartYScale(domain: scale)
         // the semester labels are drawn in the overlay, right under each point
         .chartXAxis(.hidden)
         .chartYAxis {
-            AxisMarks(position: .leading, values: .stride(by: 1)) { v in
+            AxisMarks(position: .leading, values: .stride(by: tick)) { v in
                 AxisGridLine().foregroundStyle(p.outlineVariant.opacity(0.5))
-                AxisValueLabel { if let d = v.as(Double.self) { Text("\(Int(d))").font(.caption.weight(.semibold)) } }
+                AxisValueLabel {
+                    if let d = v.as(Double.self) {
+                        Text("\(Int(d))").font(.caption.weight(.semibold))
+                    }
+                }
             }
         }
         .chartLegend(.hidden)
@@ -291,13 +512,21 @@ private struct GpaChart: View {
                             // the first touch decides: a future semester gets dragged up and down, anywhere else reads values
                             if dragging == nil && !scrubbing {
                                 let s = Int(xv.rounded())
-                                if future.contains(s) { dragging = s } else { scrubbing = true }
+                                if future.contains(s) {
+                                    dragging = (s, scale)
+                                } else { scrubbing = true }
                             }
-                            if let s = dragging {
-                                if let v = proxy.value(atY: g.location.y - geo[frame].origin.y, as: Double.self) {
-                                    onProject(s, (min(10, max(0, v)) * 10).rounded() / 10)
-                                }
-                                marked = s
+                            if let dragging {
+                                // Project against the original plot so a rescale can't move the grade under a stationary finger.
+                                let plot = geo[frame]
+                                guard plot.height > 0 else { return }
+                                let fraction = Double((plot.maxY - g.location.y) / plot.height)
+                                // Beyond the plot, allow the full 0–10 range within one more plot height.
+                                let inside = min(1, max(0, fraction))
+                                let v = dragging.scale.lowerBound + inside * (dragging.scale.upperBound - dragging.scale.lowerBound)
+                                    + (fraction - inside) * 10
+                                onProject(dragging.semester, (min(10, max(0, v)) * 10).rounded() / 10)
+                                marked = dragging.semester
                             } else {
                                 // snap to the nearest semester that has a point
                                 marked = points.min { abs(Double($0.semester) - xv) < abs(Double($1.semester) - xv) }?.semester
@@ -311,7 +540,7 @@ private struct GpaChart: View {
             }
         }
         .sensoryFeedback(.selection, trigger: marked)
-        .frame(height: 240)
+        .frame(height: 180)
         .padding(.top, 8)
         .padding(.bottom, 26)
         .accessibilityLabel("SGPA and CGPA by semester")
