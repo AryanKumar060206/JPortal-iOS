@@ -34,14 +34,16 @@ struct AcademicsScreen: View {
         .scrollIndicators(.hidden)
         // a swipe moves the picker, a tap on the picker scrolls the pages
         .scrollPosition(id: Binding(get: { view }, set: { if let v = $0 { view = v } }))
-        // one header over every page, so the title and the picker never move sideways with them.
-        // it keeps its full height as an inset, and the page scrolls up into the room it gives up
-        .safeAreaInset(edge: .top, spacing: 0) { Header(pager: pager, view: $view) }
         .background(p.surface.ignoresSafeArea())
-        // the large title is the header's own, the bar only shows the small one once that has scrolled away
-        .navigationTitle("Academics")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .principal) { SmallTitle(pager: pager) } }
+        .tabHeader("Academics", state: pager.header) {
+            Picker("View", selection: $view.animation(.snappy)) {
+                ForEach(AcademicsView.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .gutter()
+            .padding(.top, 4)
+            .padding(.bottom, 8)
+        }
         .sensoryFeedback(.selection, trigger: view)
         .onChange(of: view) {
             // Reconcile the picker if a tap animation was interrupted.
@@ -72,65 +74,42 @@ struct AcademicsScreen: View {
         }
     }
 
-    @Observable final class Pager {
-        /// the row of pages, in the pager's own space
-        var row: CGRect = .zero
-        /// how far each page is scrolled from its top
-        var offsets: [AcademicsView: CGFloat] = [:]
-        /// how far the header slides up before the large title is gone
-        var titleHeight: CGFloat = 52
-        @ObservationIgnored var wait: Task<Void, Never>?
+    final class Pager {
+        let header = TabHeaderState()
+        var row: CGRect = .zero { didSet { updateHeader() } }
+        var wait: Task<Void, Never>?
+        private var offsets: [AcademicsView: CGFloat] = [:]
 
         var width: CGFloat { row.width / CGFloat(AcademicsView.allCases.count) }
 
         func scrolled(_ page: AcademicsView, _ y: CGFloat) {
-            // only the part that moves the header or its fade matters, so a long scroll down the page doesn't redraw it
-            let y = min(max(y, 0), titleHeight + Self.fade)
-            if offsets[page] != y { offsets[page] = y }
+            offsets[page] = y
+            updateHeader()
         }
 
-        /// how far the header has slid up. it follows the page in view, and mid swipe it's part way
-        /// between the two pages on screen, so it moves with the finger instead of jumping
-        var lift: CGFloat { mix { min($0, self.titleHeight) } }
-
-        /// the fade under the header, there once the page is scrolling under it, 0 to 1
-        var shade: CGFloat { mix { min(max($0 - self.titleHeight, 0), Self.fade) / Self.fade } }
-
-        static let fade: CGFloat = 12
-
-        /// a per page value, blended between the two pages on screen by how far the swipe has got
-        private func mix(_ value: (CGFloat) -> CGFloat) -> CGFloat {
+        private func updateHeader() {
             let all = AcademicsView.allCases
-            func of(_ i: Int) -> CGFloat { value(offsets[all[i]] ?? 0) }
-            guard width > 0 else { return of(0) }
-            let at = min(max(-row.minX / width, 0), CGFloat(all.count - 1))
+            let at = width > 0 ? min(max(-row.minX / width, 0), CGFloat(all.count - 1)) : 0
             let i = Int(at.rounded(.down))
             let j = min(i + 1, all.count - 1)
-            return of(i) + (of(j) - of(i)) * (at - CGFloat(i))
+            header.scroll(to: offsets[all[i]] ?? 0, towards: offsets[all[j]] ?? 0, fraction: at - CGFloat(i))
         }
     }
 
     private func page(_ page: AcademicsView, start: String?) -> some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                switch page {
-                case .overview:
-                    OverviewContent(projections: $projections)
-                case .marks:
-                    MarksContent(picked: Binding(get: { marksPick ?? start }, set: { marksPick = $0 }))
-                case .exams:
-                    ExamsContent(picked: Binding(get: { examsPick ?? start }, set: { examsPick = $0 }))
-                case .calculator:
-                    CalculatorContent()
-                }
-            }
-            .padding(.bottom, 24)
-            .background {
-                ScrollTracker(showing: page == view) { [pager] y in pager.scrolled(page, y) }
+        TabPage(showing: page == view, scrolled: { [pager] y in pager.scrolled(page, y) },
+                refresh: { await refresh(page, force: true) }) {
+            switch page {
+            case .overview:
+                OverviewContent(projections: $projections)
+            case .marks:
+                MarksContent(picked: Binding(get: { marksPick ?? start }, set: { marksPick = $0 }))
+            case .exams:
+                ExamsContent(picked: Binding(get: { examsPick ?? start }, set: { examsPick = $0 }))
+            case .calculator:
+                CalculatorContent()
             }
         }
-        .background(p.surface.ignoresSafeArea())
-        .refreshable { await refresh(page, force: true) }
     }
 
     private func refresh(_ page: AcademicsView, force: Bool) async {
@@ -143,121 +122,6 @@ struct AcademicsScreen: View {
         case .marks: await MarksContent.refresh(graph, code: marksPick ?? graph.semesterSelection.selected?.code, force: force)
         case .exams: await ExamsContent.refresh(graph, code: examsPick ?? graph.semesterSelection.selected?.code, force: force)
         case .calculator: await graph.refreshAcademics(force: force)
-        }
-    }
-}
-
-/// the large title and the page picker, drawn once above all the pages. it slides up as the page in
-/// view scrolls, the title tucking under the bar like a system large title, until the picker sits
-/// right under the bar
-private struct Header: View {
-    typealias Pager = AcademicsScreen.Pager
-    let pager: Pager
-    @Binding var view: AcademicsView
-    @Environment(\.palette) private var p
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Academics")
-                .font(.largeTitle.bold())
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 8)
-                .frame(maxWidth: .infinity, minHeight: 52, alignment: .bottomLeading)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pager.titleHeight = $0 }
-                .accessibilityAddTraits(.isHeader)
-            Picker("View", selection: $view.animation(.snappy)) {
-                ForEach(AcademicsView.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .gutter()
-            .padding(.top, 4)
-            .padding(.bottom, 8)
-        }
-        .background(p.surface)
-        .offset(y: -pager.lift)
-        // the title is cut off at the bar instead of sliding behind the small one
-        .clipped()
-        // a page scrolling under the header fades out instead of being cut off, like it does under the bar
-        .overlay(alignment: .bottom) {
-            LinearGradient(colors: [p.surface, p.surface.opacity(0)], startPoint: .top, endPoint: .bottom)
-                .frame(height: Pager.fade)
-                .offset(y: Pager.fade - pager.lift)
-                .opacity(pager.shade)
-                .allowsHitTesting(false)
-        }
-        // and the bar above is covered, so a page scrolled up past the header doesn't show through it
-        .background(alignment: .top) {
-            p.surface.frame(height: 400).offset(y: -400).allowsHitTesting(false)
-        }
-    }
-}
-
-/// the bar's small title, there once the header's large one has scrolled out of sight
-private struct SmallTitle: View {
-    let pager: AcademicsScreen.Pager
-
-    var body: some View {
-        let shown = pager.lift >= pager.titleHeight - 1
-        Text("Academics")
-            .font(.headline)
-            .opacity(shown ? 1 : 0)
-            .animation(.easeOut(duration: 0.15), value: shown)
-            .accessibilityHidden(!shown)
-    }
-}
-
-/// watches a pager page's scroll view from inside it. it reports how far the page is scrolled, so
-/// the pager's header can follow the page in view, and lets only that page take the status bar tap
-/// that scrolls back to the top. the navigation bar is left alone: it can only follow one scroll view,
-/// and handing it a new one on every swipe is what left the title half collapsed
-private struct ScrollTracker: UIViewRepresentable {
-    let showing: Bool
-    let scrolled: (CGFloat) -> Void
-
-    func makeUIView(context: Context) -> Marker {
-        let v = Marker()
-        v.isUserInteractionEnabled = false
-        return v
-    }
-
-    func updateUIView(_ v: Marker, context: Context) {
-        v.tracker = self
-        v.attach()
-    }
-
-    final class Marker: UIView {
-        var tracker: ScrollTracker?
-        private weak var scroll: UIScrollView?
-        private var watch: NSKeyValueObservation?
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            attach()
-        }
-
-        func attach() {
-            guard window != nil else { return }
-            var v = superview
-            while let x = v, !(x is UIScrollView) { v = x.superview }
-            guard let s = v as? UIScrollView else { return }
-            if s !== scroll {
-                scroll = s
-                watch = s.observe(\.contentOffset) { [weak self] _, _ in self?.report() }
-            }
-            // ios ignores the status bar tap when more than one scroll view wants it, and the
-            // pager holding the pages is one too
-            s.scrollsToTop = tracker?.showing ?? false
-            var up = s.superview
-            while let x = up, !(x is UIScrollView) { up = x.superview }
-            (up as? UIScrollView)?.scrollsToTop = false
-            report()
-        }
-
-        private func report() {
-            guard let s = scroll else { return }
-            tracker?.scrolled(s.contentOffset.y + s.adjustedContentInset.top)
         }
     }
 }

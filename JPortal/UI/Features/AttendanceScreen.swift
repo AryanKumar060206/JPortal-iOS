@@ -45,7 +45,10 @@ struct AttendanceScreen: View {
         // cached class lists arrive a few ms after the detail, drawing in between would flash placeholders
         let ready = detail.checked && lines.allSatisfy(\.checked)
 
-        Screen("Attendance", subtitle: detail.fetchedAt.map { "Updated \(ago($0))" }, refresh: { await refreshAll(force: true) }) {
+        TabScreen("Attendance", refresh: { await refreshAll(force: true) }) {
+            if let updated = detail.fetchedAt {
+                ScreenSubtitle(text: "Updated \(ago(updated))")
+            }
             StaleNotice(res: detail) { Task { await refreshAll(force: true) } }
             if ready || detail.data == nil {
                 ResourceGate(res: detail, retry: { Task { await refreshAll(force: true) } }, empty: { $0.subjects.isEmpty },

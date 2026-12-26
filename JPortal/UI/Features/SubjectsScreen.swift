@@ -12,7 +12,7 @@ struct SubjectsScreen: View {
         let data = graph.academics
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         let groups = data.semesters.map { s in (s, s.subjects.filter { matches(s, $0, q) }) }.filter { !$0.1.isEmpty }
-        Screen("Subjects", refresh: { await graph.refreshAcademics(force: true) }) {
+        TabScreen("Subjects", refresh: { await graph.refreshAcademics(force: true) }) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(SubjectFilter.allCases, id: \.self) { f in
@@ -23,6 +23,7 @@ struct SubjectsScreen: View {
                 }
                 .padding(.horizontal, 16)
             }
+            .padding(.top, 4)
             .padding(.bottom, 8)
         } content: {
             if groups.isEmpty && data.loading {
@@ -57,7 +58,7 @@ struct SubjectsScreen: View {
                 }
             }
         }
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search subjects, teachers, codes")
+        .modifier(SubjectSearch(query: $query))
         .task { await graph.refreshAcademics(force: false) }
     }
 
@@ -66,6 +67,46 @@ struct SubjectsScreen: View {
             (!filters.contains(.labs) || sub.lab) &&
             (!filters.contains(.graded) || sub.grade != nil) &&
             (q.isEmpty || sub.name.lowercased().contains(q) || sub.code.lowercased().contains(q) || sub.teachers.contains { $0.1.lowercased().contains(q) })
+    }
+}
+
+/// A navigation bar search drawer moves the entire header during a refresh.
+/// Keep search in the toolbar so a pull only moves the results.
+private struct SubjectSearch: ViewModifier {
+    @Binding var query: String
+    @State private var editing = false
+    @FocusState private var focused: Bool
+    private let prompt = "Search subjects, teachers, codes"
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content
+                .searchable(text: $query, placement: .toolbar, prompt: prompt)
+                .searchToolbarBehavior(.minimize)
+        } else {
+            content.toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    if editing {
+                        HStack {
+                            TextField("Search", text: $query)
+                                .accessibilityLabel(prompt)
+                                .textFieldStyle(.roundedBorder)
+                                .autocorrectionDisabled()
+                                .textInputAutocapitalization(.never)
+                                .submitLabel(.search)
+                                .focused($focused)
+                                .onAppear { focused = true }
+                            Button("Cancel") {
+                                query = ""
+                                editing = false
+                            }
+                        }
+                    } else {
+                        Button("Search", systemImage: "magnifyingglass") { editing = true }
+                    }
+                }
+            }
+        }
     }
 }
 

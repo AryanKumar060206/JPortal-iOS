@@ -19,8 +19,20 @@ extension View {
     }
 }
 
-/// every top level screen: large title, pull to refresh, a lazy column. an optional
-/// pinned row stays under the bar while the rest scrolls
+struct ScreenSubtitle: View {
+    let text: String
+    @Environment(\.palette) private var p
+
+    var body: some View {
+        Text(text)
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(p.onSurfaceVariant)
+            .padding(.horizontal, 20)
+            .padding(.bottom, 8)
+    }
+}
+
+/// Detail screens keep the system navigation title.
 struct Screen<Content: View, Pinned: View>: View {
     let title: String
     var subtitle: String?
@@ -43,11 +55,7 @@ struct Screen<Content: View, Pinned: View>: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                 if let subtitle {
-                    Text(subtitle)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(p.onSurfaceVariant)
-                        .padding(.horizontal, 20)
-                        .padding(.bottom, 8)
+                    ScreenSubtitle(text: subtitle)
                 }
                 Section {
                     content()

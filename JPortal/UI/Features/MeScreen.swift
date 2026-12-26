@@ -13,7 +13,7 @@ struct MeScreen: View {
         let fees = repo.fees.state.data
         let hostel = repo.hostel.state.data
         let open = repo.feedback.state.data?.count ?? 0
-        Screen("Me", refresh: {
+        TabScreen("Me", refresh: {
             async let a: Void = repo.personal.refresh(force: true).value
             async let b: Void = repo.fees.refresh(force: true).value
             async let c: Void = repo.hostel.refresh(force: true).value

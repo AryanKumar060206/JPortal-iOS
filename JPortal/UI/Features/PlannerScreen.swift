@@ -43,7 +43,7 @@ struct PlannerScreen: View {
             let plan = DayPlan.of(week.filter { $0.day == day.weekday }, now: day == today ? Clock(now) : nil)
             let exams = (examPapers ?? []).filter { $0.day == today && $0.status(now) != .done }.sorted { $0.sortKey < $1.sortKey }
 
-            Screen("Planner", refresh: {
+            TabScreen("Planner", refresh: {
                 async let a: Void = graph.timetable.refresh(force: true).value
                 async let b: Void = repo.personal.refresh(force: true).value
                 _ = await (a, b)
