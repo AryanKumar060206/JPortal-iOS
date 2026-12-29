@@ -271,6 +271,19 @@ private struct ChoiceRow: View {
     }
 }
 
+extension Resource where T == MoocStatus {
+    /// The semester list and the selected semester's requests refresh independently.
+    func moocDisplayState(semesterError: Error?) -> Self {
+        var status = self
+        status.error = error ?? semesterError
+        return status
+    }
+
+    var moocFailureMessage: String {
+        data == nil ? "Couldn’t load MOOC status" : "Couldn’t refresh MOOC status. Showing saved data."
+    }
+}
+
 struct MoocScreen: View {
     @Environment(AppGraph.self) private var graph
     @Environment(\.palette) private var p
@@ -279,14 +292,19 @@ struct MoocScreen: View {
     var body: some View {
         let repo = graph.repo!
         let v = picked(repo.moocSemesters, code, empty: MoocStatus()) { repo.mooc($0) }
+        let status = v.res.moocDisplayState(semesterError: repo.moocSemesters.state.error)
+        let retry: () -> Void = {
+            if v.semester == nil || repo.moocSemesters.state.error != nil { repo.moocSemesters.refresh(force: true) }
+            if let s = v.semester { repo.mooc(s).refresh(force: true) }
+        }
         Screen("MOOC status", refresh: {
             await repo.moocSemesters.refresh(force: true).value
             if let s = v.semester { await repo.mooc(s).refresh(force: true).value }
         }) {
-            SemesterRow(semesters: v.semesters, selected: v.semester, fetchedAt: v.res.fetchedAt) { code = $0 }
-            StaleNotice(res: v.res) { if let s = v.semester { repo.mooc(s).refresh(force: true) } }
-            ResourceGate(res: v.res, retry: { if let s = v.semester { repo.mooc(s).refresh(force: true) } },
-                         empty: { $0.requests.isEmpty && $0.rejected.isEmpty }, emptyTitle: "No MOOC requests") { m in
+            SemesterRow(semesters: v.semesters, selected: v.semester, fetchedAt: status.fetchedAt) { code = $0 }
+            StaleNotice(res: status, message: status.moocFailureMessage, retry: retry)
+            ResourceGate(res: status, retry: retry, empty: { $0.requests.isEmpty && $0.rejected.isEmpty },
+                         emptyTitle: "No MOOC requests", errorTitle: status.moocFailureMessage) { m in
                 if m.dues > 0 {
                     Label("\(rupees(m.dues)) due", systemImage: "indianrupeesign.circle")
                         .font(.subheadline.weight(.semibold))

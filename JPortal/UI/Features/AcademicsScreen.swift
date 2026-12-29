@@ -171,7 +171,7 @@ private struct OverviewContent: View {
             .gutter()
             .padding(.vertical, 8)
             // one row per semester opens its grade card
-            let graded = data.semesters.filter { $0.result != nil }
+            let graded = data.gradedSemesters
             if !graded.isEmpty {
                 SectionHeader("Semesters")
                 CardGroup {
@@ -199,7 +199,7 @@ private struct Headline: View {
             HStack(alignment: .top, spacing: projected == nil ? 28 : 20) {
                 big("CGPA", cgpa, p.cgpa)
                 big("SGPA", sgpa, p.sgpa)
-                if let projected { big("Projected", projected, p.tertiary) }
+                if let projected { big("Projected CGPA", projected, p.cgpa) }
             }
             .animation(.snappy, value: projected == nil)
             if let earned, let required, required > 0 {
@@ -222,6 +222,8 @@ private struct Headline: View {
     private func big(_ label: String, _ v: Double?, _ c: Color) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(label).font(.subheadline.weight(.semibold)).foregroundStyle(p.onSurfaceVariant)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
             Text(v.map { String(format: "%.2f", $0) } ?? "–")
                 .font(.number(projected == nil ? 52 : 40))
                 .foregroundStyle(c)
@@ -245,7 +247,7 @@ private struct SemesterRowView: View {
                     Text("\(prettySemester(s.code)) · \(fmt(r.earnedCredits)) credits").font(.caption).foregroundStyle(p.onSurfaceVariant)
                 }
                 Spacer()
-                Figure(value: String(format: "%.1f", r.sgpa), label: "SGPA", color: p.sgpa)
+                Figure(value: String(format: "%.2f", r.sgpa), label: "SGPA", color: p.sgpa)
                 Figure(value: String(format: "%.2f", r.cgpa), label: "CGPA", color: p.cgpa)
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(p.onSurfaceVariant)
             }

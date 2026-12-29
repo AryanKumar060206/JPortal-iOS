@@ -87,7 +87,7 @@ struct RootView: View {
         ZStack {
             p.surface.ignoresSafeArea()
             if graph.sessions.signedIn {
-                MainTabs().transition(.opacity)
+                MainTabs().id(ObjectIdentifier(graph.repo.cache)).transition(.opacity)
             } else {
                 SignInScreen().transition(.opacity)
             }
@@ -144,14 +144,18 @@ struct SemesterSelection {
     let current: Semester?
     let selected: Semester?
     var isCurrent: Bool { selected?.id == current?.id }
+
+    init(meta: AttendanceMeta?, pinned: String?, now: Date = AppClock.now()) {
+        all = meta?.semesters ?? []
+        current = meta?.activeSemester(now: now)
+        selected = all.byCode(pinned) ?? current
+    }
 }
 
 extension AppGraph {
     /// the semester going on now unless the user pinned something else
     var semesterSelection: SemesterSelection {
-        let all = repo.attendanceMeta.state.data?.semesters ?? []
-        let current = currentSemester(all)
-        return SemesterSelection(all: all, current: current, selected: all.first { $0.code == prefs.semester } ?? current)
+        SemesterSelection(meta: repo.attendanceMeta.state.data, pinned: prefs.semester)
     }
 
     var semesterNumber: String { repo.attendanceMeta.state.data?.header?.semesterNumber ?? "" }

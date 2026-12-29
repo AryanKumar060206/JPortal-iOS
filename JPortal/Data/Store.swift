@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Observation
 
@@ -27,29 +28,47 @@ final class Cache: @unchecked Sendable {
         let fetchedAt: Date
     }
 
-    private let dir: URL
+    private let dir: URL?
     private let lock = NSLock()
+    private var memory: [String: Entry] = [:]
+    private var retired = false
 
-    init(name: String = "cache") {
+    // Never import the old shared "cache" directory. It has no account information.
+    // Demo and sessions without a stable student ID stay in memory.
+    init(session: Session? = nil) {
+        guard let session, !Demo.owns(session), !session.instituteId.isBlank else {
+            dir = nil
+            return
+        }
+        let enrollment = session.enrollmentNo.trimmingCharacters(in: .whitespacesAndNewlines)
+        let member = session.memberId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !enrollment.isEmpty || !member.isEmpty else {
+            dir = nil
+            return
+        }
+        let identity = enrollment.isEmpty ? "member:\(member)" : "enrollment:\(enrollment)"
+        let owner = "\(session.instituteId.utf8.count):\(session.instituteId):\(identity)"
+        let hash = SHA256.hash(data: Data(owner.utf8)).map { String(format: "%02x", $0) }.joined()
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        dir = base.appendingPathComponent(name, isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var directory = base.appendingPathComponent("portal-\(hash)", isDirectory: true)
+        dir = directory
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         var v = URLResourceValues()
         v.isExcludedFromBackup = true
-        var d = dir
-        try? d.setResourceValues(v)
+        try? directory.setResourceValues(v)
     }
 
-    private func file(_ key: String) -> URL {
+    private func file(_ key: String) -> URL? {
         let safe = key.map { c -> String in
             c.isLetter || c.isNumber || c == "_" || c == "-" ? String(c) : String(format: "%%%02X", c.asciiValue ?? 0x5F)
         }.joined()
-        return dir.appendingPathComponent(safe + ".json")
+        return dir?.appendingPathComponent(safe + ".json")
     }
 
     func get(_ key: String) -> Entry? {
         lock.withLock {
-            let url = file(key)
+            guard !retired else { return nil }
+            guard let url = file(key) else { return memory[key] }
             guard let data = try? Data(contentsOf: url),
                   let at = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date else { return nil }
             return Entry(data: data, fetchedAt: at)
@@ -58,17 +77,22 @@ final class Cache: @unchecked Sendable {
 
     func put(_ key: String, _ data: Data, at: Date = Date()) {
         lock.withLock {
-            let url = file(key)
+            guard !retired else { return }
+            guard let url = file(key) else {
+                memory[key] = Entry(data: data, fetchedAt: at)
+                return
+            }
             try? data.write(to: url, options: .atomic)
             try? FileManager.default.setAttributes([.modificationDate: at], ofItemAtPath: url.path)
         }
     }
 
-    func clear() {
+    /// Detached writes that finish after sign-out must not recreate a saved response.
+    func retire() {
         lock.withLock {
-            for f in (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [] {
-                try? FileManager.default.removeItem(at: f)
-            }
+            retired = true
+            memory.removeAll()
+            if let dir { try? FileManager.default.removeItem(at: dir) }
         }
     }
 }
@@ -105,6 +129,7 @@ final class Store<T: Codable & Sendable> {
     @ObservationIgnored private let maxAge: TimeInterval
     @ObservationIgnored private let fetch: @Sendable (Portal) async throws -> T
     @ObservationIgnored private unowned let repo: Repository
+    @ObservationIgnored private let cache: Cache
     @ObservationIgnored private let limiter: Limiter
     @ObservationIgnored private var loaded = false
     @ObservationIgnored private var inflight: Task<Void, Never>?
@@ -113,6 +138,7 @@ final class Store<T: Codable & Sendable> {
         self.key = key
         self.maxAge = maxAge
         self.repo = repo
+        self.cache = repo.cache
         self.limiter = limiter ?? repo.limiter
         self.fetch = fetch
     }
@@ -120,7 +146,7 @@ final class Store<T: Codable & Sendable> {
     private func loadDisk() async {
         if loaded { return }
         loaded = true
-        let cache = repo.cache
+        let cache = self.cache
         let key = key
         // a marks report or a semester of class lists is a lot of json, decoding it on main drops frames
         let found: (T, Date)? = await Task.detached(priority: .userInitiated) {
@@ -148,14 +174,16 @@ final class Store<T: Codable & Sendable> {
 
     private func run(force: Bool) async {
         await loadDisk()
+        guard repo.cache === cache else { return }
         let age = state.fetchedAt.map { Date().timeIntervalSince($0) }
         if !repo.live() { return }
         if !force, let age, age < maxAge { return }
         state.refreshing = true
         do {
             let value = try await fetchQueued()
+            guard repo.cache === cache else { throw CancellationError() }
             let now = Date()
-            let cache = repo.cache
+            let cache = self.cache
             let key = key
             Task.detached(priority: .utility) {
                 if let data = try? JSONEncoder().encode(value) { cache.put(key, data, at: now) }
@@ -179,6 +207,7 @@ final class Store<T: Codable & Sendable> {
         while true {
             await limiter.acquire()
             do {
+                guard repo.cache === cache else { throw CancellationError() }
                 let value = try await repo.sessions.call(fetch)
                 await limiter.release()
                 return value

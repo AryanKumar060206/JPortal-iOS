@@ -105,9 +105,21 @@ func term(of date: Date) -> Int {
     return d.year * 2 + (d.month >= 7 ? 1 : 0)
 }
 
-/// the semester going on now. the portal puts next term's registration at the top of
-/// its lists as soon as it opens (2027EVENSEM in november), so the head of a list isn't
-/// "current": the newest regular term that has already started is
+extension AttendanceMeta {
+    /// Registration can open weeks before promotion. Only advance early when the
+    /// portal's student semester number matches the next regular term (odd/even).
+    func activeSemester(now: Date = AppClock.now()) -> Semester? {
+        let next = term(of: now) + 1
+        if let number = Int(header?.semesterNumber.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""),
+           number > 0, number % 2 == next % 2,
+           let promoted = semesters.first(where: { term($0.code) == next }) {
+            return promoted
+        }
+        return currentSemester(semesters, now: now)
+    }
+}
+
+/// Calendar fallback for lists without a student semester number.
 func currentSemester(_ list: [Semester], now: Date = AppClock.now()) -> Semester? {
     let today = term(of: now)
     let started = list.compactMap { s in term(s.code).flatMap { $0 <= today ? (s, $0) : nil } }

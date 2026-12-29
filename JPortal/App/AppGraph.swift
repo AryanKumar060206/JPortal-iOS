@@ -8,14 +8,15 @@ final class AppGraph {
     @ObservationIgnored let prefs = Prefs()
     @ObservationIgnored let transport = Transport()
     let sessions: SessionManager
-    @ObservationIgnored let cache = Cache()
     @ObservationIgnored private(set) var repo: Repository!
     @ObservationIgnored private(set) var calendar: CalendarSync!
     @ObservationIgnored private(set) var timetable: TimetableSource!
 
     init() {
         sessions = SessionManager(store: SessionStore(), transport: transport)
-        repo = Repository(cache: cache, sessions: sessions) { [unowned self] in !self.demo }
+        repo = Repository(cache: Cache(session: sessions.session), sessions: sessions) { [unowned self] in
+            self.sessions.signedIn && !self.demo
+        }
         calendar = CalendarSync(prefs: prefs) { [unowned self] in await self.repo.examSheet() }
         timetable = TimetableSource { [unowned self] in self.demo ? Demo.timetable : nil }
     }
@@ -25,13 +26,18 @@ final class AppGraph {
 
     /// signs the made up student in, from the sign-in screen's button
     func startDemo() async {
-        let cache = cache
-        await Task.detached { Demo.seed(cache) }.value
+        guard !sessions.signedIn else { return }
+        let cache = await Task.detached { Demo.makeCache() }.value
+        guard !sessions.signedIn, !Task.isCancelled else { return }
+        repo.replaceCache(with: cache)
         sessions.signedIn(Demo.session)
         timetable.repaint()
     }
 
     func signedIn(_ s: Session, googleCredential: String? = nil) {
+        if demo || sessions.session.map({ Session.sameStudent($0, s) }) != true {
+            repo.replaceCache(with: Cache(session: s))
+        }
         sessions.signedIn(s, googleCredential: googleCredential)
         timetable.repaint()
     }
@@ -39,7 +45,7 @@ final class AppGraph {
     func signOut() {
         calendar.forget()
         sessions.signOut()
-        repo.wipe()
+        repo.replaceCache(with: Cache())
         prefs.clearAccountBits()
         timetable.repaint()
         Task { await PortalWeb.forgetSignIns() }

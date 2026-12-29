@@ -80,6 +80,34 @@ func semesterNumber(_ code: String, current: String?, currentNumber: Int?) -> In
     return n > 0 ? n : nil
 }
 
+extension Academics {
+    var gradedSemesters: [SemesterInfo] { semesters.filter { $0.result != nil } }
+
+    static func assemble(meta: AttendanceMeta?, results: Resource<[SemesterResult]>,
+                         cards: [(String, Resource<GradeCard>)], regs: [(String, Resource<RegisteredSubjects>)],
+                         loading: Bool, now: Date = AppClock.now()) -> Academics {
+        // Number results from the same term as Attendance, independent of the user's pin.
+        let currentCode = meta?.activeSemester(now: now)?.code
+        let currentNumber = Int(meta?.header?.semesterNumber.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+        let grades = Dictionary(cards.map { ($0.0, $0.1.data?.entries ?? []) }, uniquingKeysWith: { a, _ in a })
+        let rows = Dictionary(regs.map { ($0.0, $0.1.data?.rows ?? []) }, uniquingKeysWith: { a, _ in a })
+
+        let byNumber = Dictionary((results.data ?? []).map { ($0.semester, $0) }, uniquingKeysWith: { a, _ in a })
+        var codes: [String] = []
+        for c in [currentCode].compactMap({ $0 }) + regs.map(\.0) + cards.map(\.0) where !codes.contains(c) { codes.append(c) }
+        let semesters = codes.map { code -> SemesterInfo in
+            let g = grades[code] ?? []
+            let n = semesterNumber(code, current: currentCode, currentNumber: currentNumber)
+            return SemesterInfo(code: code, number: n, result: n.flatMap { byNumber[$0] }, grades: g,
+                                subjects: fold(code, rows[code] ?? [], g), current: code == currentCode)
+        }.sorted { a, b in
+            if a.current != b.current { return a.current }
+            return (term(a.code) ?? 0) > (term(b.code) ?? 0)
+        }
+        return Academics(semesters: semesters, results: results, currentCode: currentCode, loading: loading)
+    }
+}
+
 extension AppGraph {
     /// everything the academics tab and the grade card page need. every grade card
     /// is read so the subject list can show grades, they're small and cached for half a day
@@ -87,33 +115,15 @@ extension AppGraph {
         let repo = repo!
         let meta = repo.attendanceMeta.state
         let currentNumber = meta.data?.header?.semesterNumber ?? ""
-        // the header's stynumber is the semester going on now, which isn't the head of the list once next term's registration opens
-        let currentCode = currentSemester(meta.data?.semesters ?? [])?.code
         let results = repo.results(currentNumber).state
         let gradeSems = repo.gradeSemesters.state
         let subjSems = repo.subjectSemesters.state
         let cards = (gradeSems.data ?? []).map { ($0.code, repo.gradeCard($0).state) }
         let regs = (subjSems.data ?? []).map { ($0.code, repo.subjects($0).state) }
-        let grades = Dictionary(cards.map { ($0.0, $0.1.data?.entries ?? []) }, uniquingKeysWith: { a, _ in a })
-        let rows = Dictionary(regs.map { ($0.0, $0.1.data?.rows ?? []) }, uniquingKeysWith: { a, _ in a })
-
-        let byNumber = Dictionary((results.data ?? []).map { ($0.semester, $0) }, uniquingKeysWith: { a, _ in a })
-        func numberOf(_ code: String) -> Int? { JPortal.semesterNumber(code, current: currentCode, currentNumber: Int(currentNumber)) }
-        var codes: [String] = []
-        for c in [currentCode].compactMap({ $0 }) + regs.map(\.0) + cards.map(\.0) where !codes.contains(c) { codes.append(c) }
-        let semesters = codes.map { code -> SemesterInfo in
-            let g = grades[code] ?? []
-            let n = numberOf(code)
-            return SemesterInfo(code: code, number: n, result: n.flatMap { byNumber[$0] }, grades: g,
-                                subjects: fold(code, rows[code] ?? [], g), current: code == currentCode)
-        }.sorted { a, b in
-            if a.current != b.current { return a.current }
-            return (term(a.code) ?? 0) > (term(b.code) ?? 0)
-        }
         let pending: [Resource<Void>] = [meta.map { _ in () }, gradeSems.map { _ in () }, subjSems.map { _ in () }]
             + cards.map { $0.1.map { _ in () } } + regs.map { $0.1.map { _ in () } }
         let loading = pending.contains { $0.data == nil && $0.error == nil }
-        return Academics(semesters: semesters, results: results, currentCode: currentCode, loading: loading)
+        return Academics.assemble(meta: meta.data, results: results, cards: cards, regs: regs, loading: loading)
     }
 
     /// paints from disk and refreshes whatever's stale behind the academics tab

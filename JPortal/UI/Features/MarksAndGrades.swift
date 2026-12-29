@@ -150,13 +150,12 @@ struct GradeCardScreen: View {
             } else if entries.isEmpty {
                 MessageState(frog: .sleep, title: "Grades aren't out yet")
             } else {
-                let credits = (sem?.result?.earnedCredits ?? 0) > 0 ? sem!.result!.earnedCredits : entries.reduce(0) { $0 + $1.credits }
-                // points secured, the portal's semester total (the course rows' points add up to it)
-                let points = (sem?.result?.gradePoints ?? 0) > 0 ? sem!.result!.gradePoints : entries.reduce(0) { $0 + $1.points }
+                // Audit courses appear on the card but don't contribute to the portal totals.
+                let audits = Set((sem?.subjects ?? []).filter(\.audit).map(\.code))
                 // four big numbers fit across most phones, a narrow one gets them a size down
                 ViewThatFits(in: .horizontal) {
-                    stats(sem?.result, credits: credits, points: points, size: 44, spacing: 28)
-                    stats(sem?.result, credits: credits, points: points, size: 34, spacing: 18)
+                    stats(sem?.result, size: 44, spacing: 28)
+                    stats(sem?.result, size: 34, spacing: 18)
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 8)
@@ -166,7 +165,8 @@ struct GradeCardScreen: View {
                             HStack(spacing: 12) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(e.name.titleCase).font(.headline).lineLimit(2)
-                                    Text(e.code).font(.caption.weight(.medium)).foregroundStyle(p.onSurfaceVariant)
+                                    Text(audits.contains(e.code) ? "\(e.code) · Audit" : e.code)
+                                        .font(.caption.weight(.medium)).foregroundStyle(p.onSurfaceVariant)
                                 }
                                 Spacer()
                                 GradeLetter(grade: e.grade, size: 44)
@@ -186,14 +186,14 @@ struct GradeCardScreen: View {
         .navigationBarTitleDisplayMode(.large)
     }
 
-    private func stats(_ r: SemesterResult?, credits: Double, points: Double, size: CGFloat, spacing: CGFloat) -> some View {
+    private func stats(_ r: SemesterResult?, size: CGFloat, spacing: CGFloat) -> some View {
         HStack(spacing: spacing) {
             if let r {
-                stat("SGPA", String(format: "%.1f", r.sgpa), p.sgpa, size)
+                stat("SGPA", String(format: "%.2f", r.sgpa), p.sgpa, size)
                 stat("CGPA", String(format: "%.2f", r.cgpa), p.cgpa, size)
+                stat("Credits", fmt(r.earnedCredits), p.cgpa, size)
+                stat("Points", fmt(r.gradePoints), p.sgpa, size)
             }
-            stat("Credits", fmt(credits), p.cgpa, size)
-            stat("Points", fmt(points), p.sgpa, size)
         }
         .fixedSize()
     }

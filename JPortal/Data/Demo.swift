@@ -1,8 +1,6 @@
 import Foundation
 
-/// a made up student, behind the sign-in screen's demo button. written straight
-/// into the cache under the keys the repository reads, with dates counted from
-/// today so the demo always looks current.
+/// A made-up student with a private, in-memory cache and dates relative to today.
 enum Demo {
     static let session = Session(token: "demo", username: "demo", instituteId: "demo", enrollmentNo: "99103042", name: "YASH MALIK")
 
@@ -69,7 +67,8 @@ enum Demo {
     private static func round2(_ v: Double) -> Double { (v * 100).rounded() / 100 }
     private static func title(_ s: Subj) -> String { "\(s.name)(\(s.code))" }
 
-    static func seed(_ cache: Cache) {
+    static func makeCache() -> Cache {
+        let cache = Cache()
         let at = Date().addingTimeInterval(-5 * 60)
         let enc = JSONEncoder()
         func put<T: Encodable>(_ key: String, _ v: T) {
@@ -161,6 +160,7 @@ enum Demo {
         put("choices:\(now.id)", choices(stamp(frozen, "dd-MM-yyyy hh:mm a")))
         put("mooc_sems", [now])
         put("mooc:\(now.id)", mooc(frozen))
+        return cache
     }
 
     private static func stamp(_ d: Date, _ pattern: String) -> String {

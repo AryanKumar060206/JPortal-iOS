@@ -4,7 +4,7 @@ import Foundation
 /// registration id so semesters never bleed into each other.
 @MainActor
 final class Repository {
-    let cache: Cache
+    private(set) var cache: Cache
     let sessions: SessionManager
     let limiter = Limiter(6)
     /// class lists get a queue of their own: the portal is slow with them, and a first load asks for
@@ -107,8 +107,10 @@ final class Repository {
     var moocSemesters: Store<[Semester]> { store("mooc_sems", minutes: 6 * 60) { try await $0.moocSemesters() } }
     func mooc(_ sem: Semester) -> Store<MoocStatus> { store("mooc:\(sem.id)", minutes: 6 * 60) { try await $0.moocStatus(sem) } }
 
-    func wipe() {
+    func replaceCache(with newCache: Cache) {
+        guard cache !== newCache else { return }
         stores.removeAll()
-        cache.clear()
+        cache.retire()
+        cache = newCache
     }
 }

@@ -121,11 +121,50 @@ final class DomainTests: XCTestCase {
         XCTAssertEqual(plan.live.count, 1)
     }
 
+    func testCacheIsScopedToStudentAndInstituteAcrossTokenRenewal() {
+        let campus = UUID().uuidString
+        var student = Session(token: "first", username: "student", instituteId: campus, enrollmentNo: "A")
+        let original = Cache(session: student)
+        defer { original.retire() }
+        let key = "mooc_sems"
+        let saved = Data("saved".utf8)
+        original.put(key, saved)
+        student.token = "renewed"
+        XCTAssertEqual(Cache(session: student).get(key)?.data, saved)
+        student.enrollmentNo = "B"
+        let other = Cache(session: student)
+        defer { other.retire() }
+        XCTAssertNil(other.get(key))
+        student.enrollmentNo = "A"
+        student.instituteId = UUID().uuidString
+        let elsewhere = Cache(session: student)
+        defer { elsewhere.retire() }
+        XCTAssertNil(elsewhere.get(key))
+    }
+
+    func testUnidentifiedSessionsNeverShareResponses() {
+        let session = Session(token: "test", username: "student", instituteId: "school")
+        let cache = Cache(session: session)
+        cache.put("mooc_sems", Data("test".utf8))
+        XCTAssertNotNil(cache.get("mooc_sems"))
+        XCTAssertNil(Cache(session: session).get("mooc_sems"))
+    }
+
+    func testLateWriteCannotRestoreSignedOutCache() {
+        let student = Session(token: "first", username: "student", instituteId: UUID().uuidString, memberId: "A")
+        let old = Cache(session: student)
+        old.put("mooc_sems", Data("first".utf8))
+        XCTAssertNotNil(old.get("mooc_sems"))
+        old.retire()
+        let fresh = Cache(session: student)
+        defer { fresh.retire() }
+        old.put("mooc_sems", Data("late".utf8))
+        XCTAssertNil(fresh.get("mooc_sems"))
+    }
+
     @MainActor
     func testDemoSeedsEveryStore() async throws {
-        let cache = Cache(name: "test-demo")
-        cache.clear()
-        Demo.seed(cache)
+        let cache = Demo.makeCache()
         func decode<T: Decodable>(_ key: String, _: T.Type) throws -> T {
             let e = try XCTUnwrap(cache.get(key), key)
             return try JSONDecoder().decode(T.self, from: e.data)
@@ -139,6 +178,7 @@ final class DomainTests: XCTestCase {
         XCTAssertGreaterThan(try decode("marks:D26O", MarksReport.self).subjects.count, 0)
         XCTAssertEqual(try decode("results", [SemesterResult].self).count, 6)
         XCTAssertNotNil(try decode("hostel", HostelAnswer.self).info)
-        cache.clear()
+        XCTAssertFalse(try decode("mooc:D26O", MoocStatus.self).requests.isEmpty)
+        XCTAssertNil(Cache(session: Demo.session).get("mooc:D26O"))
     }
 }

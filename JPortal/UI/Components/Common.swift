@@ -221,6 +221,7 @@ struct CenteredLoading: View {
 /// thin strip above content when what you see is cached and the refresh failed
 struct StaleNotice<T>: View {
     let res: Resource<T>
+    var message: String? = nil
     let retry: () -> Void
     @Environment(\.palette) private var p
 
@@ -229,7 +230,7 @@ struct StaleNotice<T>: View {
             HStack(spacing: 12) {
                 Image(systemName: isOffline(res.error) ? "wifi.slash" : (res.error as? PortalError).map { if case .untrusted = $0 { return "exclamationmark.triangle" } else { return "clock.arrow.circlepath" } } ?? "clock.arrow.circlepath")
                     .font(.footnote)
-                Text("\(describe(res.error)) · updated \(ago(res.fetchedAt))")
+                Text(message ?? "\(describe(res.error)) · updated \(ago(res.fetchedAt))")
                     .font(.footnote.weight(.medium))
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Button("Retry", action: retry).font(.footnote.weight(.semibold))
@@ -252,6 +253,7 @@ struct ResourceGate<T, Content: View>: View {
     let retry: () -> Void
     var empty: (T) -> Bool = { _ in false }
     var emptyTitle = "Nothing here yet"
+    var errorTitle: String? = nil
     @ViewBuilder let content: (T) -> Content
 
     var body: some View {
@@ -260,7 +262,7 @@ struct ResourceGate<T, Content: View>: View {
         } else if res.error == nil {
             if res.checked || res.refreshing { CenteredLoading() }
         } else {
-            MessageState(frog: isOffline(res.error) ? .sleep : .plunger, title: describe(res.error),
+            MessageState(frog: isOffline(res.error) ? .sleep : .plunger, title: errorTitle ?? describe(res.error),
                          message: "Pull down or tap retry.", action: "Retry", onAction: retry)
         }
     }
