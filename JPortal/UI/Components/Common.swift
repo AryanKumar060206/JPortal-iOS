@@ -568,7 +568,7 @@ struct AppMark: View {
     }
 }
 
-/// jportal signed off with "made with big energy by yash malik" (an eggplant, here a red heart), so do we
+/// Shared credits at the bottom of Me and About.
 struct BigEnergy: View {
     @Environment(\.palette) private var p
 
@@ -576,14 +576,17 @@ struct BigEnergy: View {
     static var heart: Text { Text(Image(systemName: "heart")).foregroundStyle(Color.red) }
 
     var body: some View {
-        (Text("Big \(BigEnergy.heart) Energy lives on in ") + Text("[Yash Malik](https://github.com/codeblech)"))
-            .font(.footnote)
-            .foregroundStyle(p.onSurfaceVariant)
-            .tint(p.primary)
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 24)
-            .padding(.vertical, 20)
+        VStack(spacing: 6) {
+            Text("Special thanks to \(BigEnergy.heart)")
+            Text("[Harsh Sharma (codelif)](https://github.com/codelif)")
+        }
+        .font(.footnote)
+        .foregroundStyle(p.onSurfaceVariant)
+        .tint(p.primary)
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 20)
     }
 }
 
